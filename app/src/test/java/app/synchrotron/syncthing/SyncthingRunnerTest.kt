@@ -149,6 +149,26 @@ class SyncthingRunnerTest {
     }
 
     @Test
+    fun newFolderNotAcceptedByTheNasIsReported() = runBlocking {
+        // A folder created on the phone, offered to the NAS, which has not accepted it.
+        val movies = File(dir, "phone/Movies").apply { mkdirs() }
+        File(movies, ".stfolder").mkdirs()
+        File(movies, "clip.mp4").writeText("video")
+        val cfg = SyncthingConfig.read(File(homeA, "config.xml"))
+        cfg.addFolder("movie-id", "Movies", movies.path, "sendreceive", idA, listOf(idB))
+        cfg.write(File(homeA, "config.xml"))
+        startNas()
+        val folders = prepared()
+        assertEquals(listOf("photos-id", "movie-id"), folders.map { it.id })
+        val r = runner().sync(folders)
+        assertEquals(listOf("Movies"), r.notAccepted)
+        // The NAS now lists it as a folder offered by the phone (what its web UI shows in a banner).
+        val nasCfg = File(homeB, "config.xml").readText()
+        val key = Regex("<apikey>([^<]+)</apikey>").find(nasCfg)?.groupValues?.get(1)
+        assertTrue("NAS API key", key != null)
+    }
+
+    @Test
     fun offlineWhenTheNasIsOff() = runBlocking {
         val folders = prepared()
         val started = System.currentTimeMillis()

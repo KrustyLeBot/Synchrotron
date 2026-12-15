@@ -32,6 +32,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +57,8 @@ fun EditScreen(
     // Syncing a phone folder with the whole Drive root would be a footgun: a sub-folder is required.
     val valid = if (d.isSyncthing) d.folderIds.isNotEmpty() else d.localPath.isNotBlank() && d.remotePath.isNotBlank()
     val stFolders by vm.stFolders.collectAsState()
+    val newFolders by vm.stNewFolders.collectAsState()
+    var remindNas by remember { mutableStateOf(false) }
 
     Scaffold(topBar = { BackTopBar(if (d.id == 0L) "Nouvelle paire" else "Modifier la paire", onBack) }) { padding ->
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -65,6 +70,11 @@ fun EditScreen(
                     vm.draft.value = d.copy(syncthingFolders = ids.joinToString("\n"))
                 }
                 androidx.compose.material3.OutlinedButton(onClick = onAddSyncthingFolder) { Text("Ajouter un dossier du téléphone") }
+                if (newFolders.isNotEmpty()) {
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer), modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                        NasAcceptSteps(vm, newFolders.toList(), Modifier.padding(16.dp))
+                    }
+                }
                 Text(
                     "Crée un nouveau dossier Syncthing partagé avec ton NAS. Accepte-le une fois dans Syncthing sur le NAS.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -130,10 +140,35 @@ fun EditScreen(
             Gap(24)
             Button(
                 enabled = valid, modifier = Modifier.fillMaxWidth(),
-                onClick = { scope.launch { onSaved(vm.saveDraft()) } },
+                onClick = { if (d.isSyncthing && newFolders.isNotEmpty()) remindNas = true else scope.launch { onSaved(vm.saveDraft()) } },
             ) { Text("Enregistrer") }
             Gap(24)
         }
+    }
+    if (remindNas) RemindNasDialog(vm, newFolders.toList(), onOk = {
+        remindNas = false
+        scope.launch { onSaved(vm.saveDraft()) }
+    }, onDismiss = { remindNas = false })
+}
+
+/**
+ * What to do on the NAS for a folder created on the phone: Syncthing there offers it, the user
+ * accepts it and picks where it goes. Until then the pair's syncs fail ("pas encore accepté").
+ */
+@Composable
+fun NasAcceptSteps(vm: AppViewModel, folders: List<String>, modifier: Modifier = Modifier) {
+    val me = vm.stDeviceId()?.take(7).orEmpty()
+    Column(modifier) {
+        Text("À faire sur le NAS pour ${folders.joinToString { "« $it »" }}", fontWeight = FontWeight.SemiBold)
+        Text(
+            "1. Enregistre la paire puis touche « Synchroniser maintenant » : le téléphone annonce le dossier au NAS " +
+                "(cette synchro échoue avec « pas encore accepté », c'est normal).\n" +
+                "2. Ouvre l'interface web de Syncthing sur le NAS : un bandeau indique que l'appareil $me veut partager le dossier. Clique « Ajouter ».\n" +
+                "3. Onglet Général : garde l'ID du dossier tel quel et choisis le chemin du dossier sur le NAS, là où les fichiers doivent arriver.\n" +
+                "4. Onglet Partage : vérifie que ce téléphone est coché. Enregistre.\n" +
+                "5. Relance une synchro : elle passe au vert.",
+            style = MaterialTheme.typography.bodySmall,
+        )
     }
 }
 
@@ -170,6 +205,17 @@ fun SyncthingFolderChecklist(folders: List<StFolder>, selected: Set<String>, dev
             }
         }
     }
+}
+
+@Composable
+private fun RemindNasDialog(vm: AppViewModel, folders: List<String>, onOk: () -> Unit, onDismiss: () -> Unit) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Nouveau dossier à accepter sur le NAS") },
+        text = { Column(Modifier.verticalScroll(rememberScrollState())) { NasAcceptSteps(vm, folders) } },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = onOk) { Text("Compris, enregistrer") } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Annuler") } },
+    )
 }
 
 @Composable

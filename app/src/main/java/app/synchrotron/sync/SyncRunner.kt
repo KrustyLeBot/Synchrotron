@@ -177,9 +177,12 @@ class SyncRunner(private val context: Context) {
             append(if (changes == 0) "Rien à synchroniser" else "${r.sent} envoyé${if (r.sent > 1) "s" else ""} · ${r.received} reçu${if (r.received > 1) "s" else ""}")
             if (conflicts > 0) append(" · $conflicts conflit${if (conflicts > 1) "s" else ""}")
             if (r.problems.isNotEmpty()) append(" · ${r.problems.first()}")
+        }.let { m ->
+            if (r.notAccepted.isEmpty()) m
+            else "Pas encore accepté sur le NAS : ${r.notAccepted.joinToString()}. Ouvre Syncthing sur le NAS et accepte le dossier (voir la paire)."
         }
         val status = when {
-            r.problems.isNotEmpty() -> SyncStatus.ERROR
+            r.notAccepted.isNotEmpty() || r.problems.isNotEmpty() -> SyncStatus.ERROR
             conflicts > 0 -> SyncStatus.CONFLICTS
             else -> SyncStatus.OK
         }

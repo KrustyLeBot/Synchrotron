@@ -146,6 +146,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val f = Syncthing.addFolder(getApplication(), path, devices, d.mode)
         refreshSyncthing()
         draft.value = draft.value.let { it.copy(syncthingFolders = (it.folderIds + f.id).distinct().joinToString("\n")) }
+        stNewFolders.value = stNewFolders.value + f.name
         f
     }
 
@@ -257,7 +258,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun startDraft(pair: PairEntity?) {
         draft.value = pair ?: newDraft()
+        stNewFolders.value = emptySet()
     }
+
+    /** Syncthing folders created while editing the draft: the NAS has to accept them. */
+    val stNewFolders = MutableStateFlow<Set<String>>(emptySet())
 
     suspend fun saveDraft(): Long {
         val d = draft.value.let { it.copy(name = it.name.ifBlank { File(it.localPath).name }) }

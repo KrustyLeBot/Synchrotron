@@ -34,6 +34,8 @@ data class StResult(
     val log: String,
     /** For each file asked for in `check`: the devices that have its current version. */
     val availability: Map<String, List<String>> = emptyMap(),
+    /** Folders that no connected device shares (yet): to accept in Syncthing on the NAS. */
+    val notAccepted: List<String> = emptyList(),
 )
 
 /** A device reached by [SyncthingRunner.probe]. */
@@ -191,6 +193,7 @@ class SyncthingRunner(
         var lastItem = ""
         var maxRemaining = 0L
         val problems = LinkedHashSet<String>()
+        val notAccepted = LinkedHashSet<String>()
 
         while (true) {
             coroutineContext.ensureActive()
@@ -259,10 +262,14 @@ class SyncthingRunner(
                 remaining += status.optLong("needBytes")
                 if (status.optInt("errors") > 0) problems += "${f.name} : ${status.optInt("errors")} fichier(s) en erreur"
 
+                var valid = false
+                var refused = false
                 for (d in f.devices.filter { it in connected }) {
                     val c = get("/rest/db/completion?folder=${enc(f.id)}&device=${enc(d)}")
+                    if (c.optString("remoteState") == "valid") valid = true
                     when (c.optString("remoteState")) {
-                        "notSharing", "paused" -> Unit // that device does not take this folder (any more)
+                        "notSharing" -> refused = true // not accepted (yet) on that device, or removed there
+                        "paused" -> Unit // paused on that device
                         "valid" -> if (c.optDouble("completion", 100.0) < 100.0) {
                             remaining += c.optLong("needBytes")
                             if (now - lastActivity > stallMs) {
@@ -274,13 +281,15 @@ class SyncthingRunner(
                         else -> settled = false // cluster config not exchanged yet
                     }
                 }
+                // No connected device takes this folder: a new folder the NAS has not accepted yet.
+                if (refused && !valid) notAccepted += f.name else notAccepted -= f.name
             }
             maxRemaining = maxOf(maxRemaining, remaining)
             onProgress(StProgress((maxRemaining - remaining).coerceAtLeast(0), maxRemaining, lastItem))
 
             if (settled && now - firstConnected >= settleMs && now - lastActivity >= quietMs) {
                 note("Terminé : $received reçu(s), $sent envoyé(s)")
-                return StResult(received, sent, problems.toList(), log)
+                return StResult(received, sent, problems.toList(), log, notAccepted = notAccepted.toList())
             }
         }
     }
