@@ -117,6 +117,7 @@ private fun App(vm: AppViewModel, openPair: MutableStateFlow<Long?>) {
                 vm,
                 onOpenPair = { nav.navigate("pair/$it") },
                 onNewPair = { vm.startDraft(null); nav.navigate("edit") },
+                onNewSyncthingPair = { vm.startSyncthingDraft(); nav.navigate("edit") },
                 onSettings = { nav.navigate("settings") },
                 onLogin = { nav.navigate("onboarding") },
             )
@@ -134,6 +135,7 @@ private fun App(vm: AppViewModel, openPair: MutableStateFlow<Long?>) {
                 onPickLocal = { nav.navigate("pick-local") },
                 onPickRemote = { nav.navigate("pick-remote") },
                 onAddSyncthingFolder = { nav.navigate("pick-syncthing") },
+                onImportSyncthing = { nav.navigate("syncthing") },
                 onSaved = { id ->
                     val cameFromHome = nav.previousBackStackEntry?.destination?.route == "home"
                     nav.popBackStack()

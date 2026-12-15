@@ -93,6 +93,20 @@ class SyncthingConfig private constructor(private val doc: Document) {
         setChild(options, "startBrowser", "false")
     }
 
+    /** Adds a device (the NAS) reached by discovery, or renames it when it is already there. */
+    fun addDevice(id: String, name: String) {
+        children(root, "device").firstOrNull { it.getAttribute("id") == id }?.let { it.setAttribute("name", name); return }
+        val d = doc.createElement("device")
+        d.setAttribute("id", id)
+        d.setAttribute("name", name)
+        d.setAttribute("compression", "metadata")
+        d.setAttribute("introducer", "false")
+        d.appendChild(doc.createElement("address").also { it.textContent = "dynamic" })
+        setChild(d, "paused", "false")
+        val gui = child(root, "gui")
+        if (gui != null) root.insertBefore(d, gui) else root.appendChild(d)
+    }
+
     /**
      * Adds a folder shared with [devices] (and this device). The other devices see it as a new folder
      * offered by this phone, to accept once (unless they auto-accept folders from it).
@@ -146,6 +160,14 @@ class SyncthingConfig private constructor(private val doc: Document) {
 /** Syncthing device ID of a certificate: SHA-256 of its DER bytes, base32, Luhn check characters, groups of 7. */
 object DeviceId {
     private const val ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+
+    /** A device ID typed or pasted by the user, normalised (upper case, 8 groups of 7), or null when it is not valid. */
+    fun parse(text: String): String? {
+        val raw = text.uppercase().filter { it in ALPHABET }
+        if (raw.length != 56) return null
+        val ok = (0 until 4).all { i -> raw.substring(i * 14, i * 14 + 13).let { luhn(it) == raw[i * 14 + 13] } }
+        return if (ok) raw.chunked(7).joinToString("-") else null
+    }
 
     fun fromCertPem(pem: File): String {
         val cert = pem.inputStream().use { CertificateFactory.getInstance("X.509").generateCertificate(it) }

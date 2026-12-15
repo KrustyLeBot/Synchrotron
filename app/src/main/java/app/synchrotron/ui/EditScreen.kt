@@ -51,11 +51,14 @@ private val intervals = listOf(0 to "Manuel", 15 to "15 min", 30 to "30 min", 60
 fun EditScreen(
     vm: AppViewModel, onPickLocal: () -> Unit, onPickRemote: () -> Unit, onSaved: (Long) -> Unit, onBack: () -> Unit,
     onAddSyncthingFolder: () -> Unit = {},
+    onImportSyncthing: () -> Unit = {},
 ) {
     val d by vm.draft.collectAsState()
     val scope = rememberCoroutineScope()
     // Syncing a phone folder with the whole Drive root would be a footgun: a sub-folder is required.
-    val valid = if (d.isSyncthing) d.folderIds.isNotEmpty() else d.localPath.isNotBlank() && d.remotePath.isNotBlank()
+    val stImported by vm.stImported.collectAsState()
+    val stDevices by vm.stDevices.collectAsState()
+    val valid = if (d.isSyncthing) d.folderIds.isNotEmpty() && stImported else d.localPath.isNotBlank() && d.remotePath.isNotBlank()
     val stFolders by vm.stFolders.collectAsState()
     val newFolders by vm.stNewFolders.collectAsState()
     var remindNas by remember { mutableStateOf(false) }
@@ -64,7 +67,9 @@ fun EditScreen(
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
             OutlinedTextField(d.name, { vm.draft.value = d.copy(name = it) }, label = { Text("Nom") },
                 placeholder = { Text("ex. Notes Mémento") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            if (d.isSyncthing) {
+            if (d.isSyncthing && (!stImported || stDevices.isEmpty())) {
+                SyncthingSetup(vm, onImportSyncthing)
+            } else if (d.isSyncthing) {
                 SectionTitle("Dossiers Syncthing")
                 SyncthingFolderChecklist(stFolders, d.folderIds.toSet(), vm::stDeviceName) { ids ->
                     vm.draft.value = d.copy(syncthingFolders = ids.joinToString("\n"))
@@ -163,10 +168,12 @@ fun NasAcceptSteps(vm: AppViewModel, folders: List<String>, modifier: Modifier =
         Text(
             "1. Enregistre la paire puis touche « Synchroniser maintenant » : le téléphone annonce le dossier au NAS " +
                 "(cette synchro échoue avec « pas encore accepté », c'est normal).\n" +
-                "2. Ouvre l'interface web de Syncthing sur le NAS : un bandeau indique que l'appareil $me veut partager le dossier. Clique « Ajouter ».\n" +
-                "3. Onglet Général : garde l'ID du dossier tel quel et choisis le chemin du dossier sur le NAS, là où les fichiers doivent arriver.\n" +
-                "4. Onglet Partage : vérifie que ce téléphone est coché. Enregistre.\n" +
-                "5. Relance une synchro : elle passe au vert.",
+                "2. Ouvre l'interface web de Syncthing sur le NAS. Si ce téléphone y est nouveau (identité créée dans Synchrotron), " +
+                "un bandeau « nouvel appareil $me » apparaît d'abord : Ajouter l'appareil, Enregistrer.\n" +
+                "3. Un bandeau indique ensuite que $me veut partager le dossier. Clique « Ajouter ».\n" +
+                "4. Onglet Général : garde l'ID du dossier tel quel et choisis le chemin du dossier sur le NAS, là où les fichiers doivent arriver.\n" +
+                "5. Onglet Partage : vérifie que ce téléphone est coché. Enregistre.\n" +
+                "6. Relance une synchro : elle passe au vert.",
             style = MaterialTheme.typography.bodySmall,
         )
     }

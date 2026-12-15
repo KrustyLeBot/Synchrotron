@@ -63,9 +63,33 @@ fun HomeScreen(
     vm: AppViewModel,
     onOpenPair: (Long) -> Unit,
     onNewPair: () -> Unit,
+    onNewSyncthingPair: () -> Unit = {},
     onSettings: () -> Unit,
     onLogin: () -> Unit,
 ) {
+    var chooseKind by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    if (chooseKind) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { chooseKind = false },
+            title = { Text("Nouvelle paire") },
+            text = {
+                Column {
+                    androidx.compose.material3.ListItem(
+                        headlineContent = { Text("Dossier ⇄ ${vm.backendLabel}") },
+                        supportingContent = { Text("Un dossier du téléphone avec un dossier distant") },
+                        modifier = Modifier.clickable { chooseKind = false; onNewPair() },
+                    )
+                    androidx.compose.material3.ListItem(
+                        headlineContent = { Text("Syncthing ⇄ NAS") },
+                        supportingContent = { Text("Un ou plusieurs dossiers synchronisés par Syncthing avec ton NAS") },
+                        modifier = Modifier.clickable { chooseKind = false; onNewSyncthingPair() },
+                    )
+                }
+            },
+            confirmButton = {},
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { chooseKind = false }) { Text("Annuler") } },
+        )
+    }
     val pairs by vm.pairs.collectAsState()
     val progress by vm.progress.collectAsState()
     val loggedIn by vm.ready.collectAsState()
@@ -86,7 +110,7 @@ fun HomeScreen(
             )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(onClick = onNewPair, icon = { Icon(Icons.Default.Add, null) }, text = { Text("Nouvelle paire") })
+            ExtendedFloatingActionButton(onClick = { chooseKind = true }, icon = { Icon(Icons.Default.Add, null) }, text = { Text("Nouvelle paire") })
         },
     ) { padding ->
         LazyColumn(

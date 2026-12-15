@@ -150,6 +150,8 @@ fun SyncthingScreen(vm: AppViewModel, onPairCreated: (Long) -> Unit, onBack: () 
                 }
             }
 
+            SyncthingSetup(vm, onImport = null)
+
             if (imported) {
                 SectionTitle("Connexion")
                 SettingsCard {
@@ -273,4 +275,67 @@ private fun ImportPreview(
     SettingsHint("Les dossiers cochés forment une seule paire dans Synchrotron. Côté NAS, chacun reste le dossier Syncthing qu'il est déjà.")
     val names = p.devices.associate { it.id to it.name.ifBlank { it.id.take(7) } }
     SyncthingFolderChecklist(p.folders, selected, { names[it] ?: it.take(7) }) { onSelect(it.toSet()) }
+}
+
+/**
+ * What a Syncthing pair needs before its folders: an identity for this phone (imported from the
+ * Syncthing app, or a new one) and the NAS as a device. Shown on a new Syncthing pair and in the
+ * Syncthing settings.
+ */
+@Composable
+fun SyncthingSetup(vm: AppViewModel, onImport: (() -> Unit)?) {
+    val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val imported by vm.stImported.collectAsState()
+    val devices by vm.stDevices.collectAsState()
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    if (!imported) {
+        SectionTitle("Identité Syncthing de ce téléphone")
+        SettingsCard {
+            SettingsHint(
+                "Reprends celle de l'app Syncthing (config.zip : mêmes clés, mêmes dossiers, rien à refaire sur le NAS), " +
+                    "ou crée une identité neuve : le NAS devra alors ajouter ce téléphone comme nouvel appareil.",
+            )
+            if (onImport != null) Button(onClick = onImport) { Text("Importer config.zip") }
+            OutlinedButton(enabled = !busy && vm.stAvailable, onClick = {
+                busy = true
+                scope.launch {
+                    vm.generateSyncthing().onFailure { error = it.message }
+                    busy = false
+                }
+            }) { Text("Créer une nouvelle identité") }
+            if (busy) CircularProgressIndicator()
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+        }
+        return
+    }
+
+    SectionTitle("Ce téléphone")
+    SettingsCard {
+        val me = vm.stDeviceId().orEmpty()
+        Text(me, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+        SettingsHint("ID de ce téléphone. Sur le NAS : Ajouter un appareil, colle cet ID (ou accepte le bandeau « nouvel appareil » à la première connexion).")
+        OutlinedButton(onClick = {
+            context.getSystemService(android.content.ClipboardManager::class.java)
+                .setPrimaryClip(android.content.ClipData.newPlainText("ID Syncthing", me))
+        }) { Text("Copier l'ID") }
+    }
+
+    SectionTitle("NAS")
+    SettingsCard {
+        if (devices.isEmpty()) SettingsHint("Aucun appareil. Ajoute ton NAS avec son ID (Syncthing sur le NAS › Actions › Afficher l'ID).")
+        devices.forEach { Text("• ${it.name.ifBlank { it.id.take(7) }}  (${it.id.take(7)})", style = MaterialTheme.typography.bodySmall) }
+        var idText by remember { mutableStateOf("") }
+        var name by remember { mutableStateOf(if (devices.isEmpty()) "NAS" else "") }
+        OutlinedTextField(idText, { idText = it }, label = { Text("ID de l'appareil") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+        OutlinedTextField(name, { name = it }, label = { Text("Nom") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+        OutlinedButton(enabled = idText.isNotBlank(), onClick = {
+            scope.launch {
+                vm.addSyncthingDevice(idText, name).onSuccess { idText = ""; name = ""; error = null }.onFailure { error = it.message }
+            }
+        }) { Text("Ajouter l'appareil") }
+    }
 }

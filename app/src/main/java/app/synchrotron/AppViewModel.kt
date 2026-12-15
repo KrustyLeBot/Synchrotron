@@ -9,6 +9,7 @@ import app.synchrotron.data.AppDb
 import app.synchrotron.data.PairEntity
 import app.synchrotron.data.PairKind
 import app.synchrotron.syncthing.StFolder
+import app.synchrotron.syncthing.StDevice
 import app.synchrotron.syncthing.Syncthing
 import app.synchrotron.syncthing.SyncthingImport
 import app.synchrotron.rclone.RcloneEngine
@@ -80,10 +81,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val stImported: StateFlow<Boolean> = _stImported
     val stAvailable: Boolean get() = Syncthing.available(getApplication())
 
+    private val _stDevices = MutableStateFlow(Syncthing.devices(app))
+    /** Other devices of the Syncthing config (the NAS). */
+    val stDevices: StateFlow<List<StDevice>> = _stDevices
+
     fun refreshSyncthing() {
         val ctx: Context = getApplication()
         _stImported.value = Syncthing.imported(ctx)
         _stFolders.value = Syncthing.folders(ctx)
+        _stDevices.value = Syncthing.devices(ctx)
+    }
+
+    /** A new Syncthing identity for this phone (no Syncthing app to import from). */
+    suspend fun generateSyncthing(): Result<Unit> = runCatching {
+        Syncthing.generate(getApplication(), "Synchrotron (${android.os.Build.MODEL})")
+        refreshSyncthing()
+    }
+
+    /** Adds the NAS by the device ID shown in its Syncthing (Actions › Afficher l'ID). */
+    suspend fun addSyncthingDevice(idText: String, name: String): Result<Unit> = runCatching {
+        val id = app.synchrotron.syncthing.DeviceId.parse(idText) ?: error("ID d'appareil invalide : copie-le depuis Syncthing sur le NAS (Actions › Afficher l'ID)")
+        check(id != stDeviceId()) { "C'est l'ID de ce téléphone, pas celui du NAS" }
+        Syncthing.addDevice(getApplication(), id, name.ifBlank { "NAS" })
+        refreshSyncthing()
     }
 
     fun stDeviceId(): String? = Syncthing.deviceId(getApplication())
@@ -141,7 +161,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun addSyncthingFolder(path: String): Result<StFolder> = runCatching {
         val d = draft.value
         val devices = _stFolders.value.filter { it.id in d.folderIds }.flatMap { it.devices }.distinct()
-            .ifEmpty { _stFolders.value.flatMap { it.devices }.distinct() }
+            .ifEmpty { _stDevices.value.map { it.id } }
         check(devices.isNotEmpty()) { "Aucun appareil avec qui partager le dossier" }
         val f = Syncthing.addFolder(getApplication(), path, devices, d.mode)
         refreshSyncthing()
@@ -259,6 +279,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun startDraft(pair: PairEntity?) {
         draft.value = pair ?: newDraft()
         stNewFolders.value = emptySet()
+    }
+
+    fun startSyncthingDraft() {
+        startDraft(PairEntity(name = "Photos", localPath = "", remotePath = "Syncthing", kind = PairKind.SYNCTHING, initialized = true))
     }
 
     /** Syncthing folders created while editing the draft: the NAS has to accept them. */

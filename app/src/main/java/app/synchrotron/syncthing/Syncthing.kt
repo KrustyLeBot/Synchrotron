@@ -123,6 +123,41 @@ object Syncthing {
         }
     }
 
+    /**
+     * A new identity for this phone, when there is no Syncthing app to import from: keys and config made
+     * by Syncthing itself (`syncthing generate`). The NAS then has to add this new device.
+     */
+    suspend fun generate(c: Context, name: String) = lock.withLock {
+        withContext(Dispatchers.IO) {
+            check(available(c)) { "Syncthing absent de cette version de l'app" }
+            val next = File(c.filesDir, "syncthing.new").apply { deleteRecursively(); mkdirs() }
+            val p = ProcessBuilder(binary(c).absolutePath, "generate", "--home=${next.absolutePath}", "--no-port-probing")
+                .redirectErrorStream(true).apply { environment().putAll(env(c)) }.start()
+            val out = p.inputStream.bufferedReader().readText()
+            check(p.waitFor() == 0 && File(next, "cert.pem").isFile) { "Syncthing n'a pas pu créer l'identité : ${out.takeLast(300)}" }
+            val cfgFile = File(next, "config.xml")
+            val cfg = SyncthingConfig.read(cfgFile)
+            cfg.addDevice(DeviceId.fromCertPem(File(next, "cert.pem")), name)
+            cfg.write(cfgFile)
+            home(c).deleteRecursively()
+            check(next.renameTo(home(c))) { "Impossible d'installer l'identité" }
+        }
+    }
+
+    /** Adds the NAS (or another device) to the config, by its device ID. */
+    suspend fun addDevice(c: Context, id: String, name: String) = lock.withLock {
+        withContext(Dispatchers.IO) {
+            val cfg = SyncthingConfig.read(config(c))
+            cfg.addDevice(id, name)
+            cfg.write(config(c))
+        }
+    }
+
+    fun devices(c: Context): List<StDevice> = runCatching {
+        val me = deviceId(c)
+        SyncthingConfig.read(config(c)).devices().filter { it.id != me }
+    }.getOrDefault(emptyList())
+
     /** Forgets the imported identity (the Syncthing pairs stop working until a new import). */
     suspend fun forget(c: Context) = lock.withLock { withContext(Dispatchers.IO) { home(c).deleteRecursively() } }
 
