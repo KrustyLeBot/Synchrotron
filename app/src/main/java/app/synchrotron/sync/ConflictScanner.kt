@@ -2,8 +2,12 @@ package app.synchrotron.sync
 
 import java.io.File
 
-/** [number] is bisync's conflict counter (`name.ext.conflictN`). */
-data class ConflictFile(val file: File, val originalName: String, val number: Int)
+/**
+ * [number] is bisync's conflict counter (`name.ext.conflictN`). Syncthing's copies
+ * (`name.sync-conflict-YYYYMMDD-HHMMSS-DEVICE.ext`) have number 0 and the short id of the device
+ * whose change lost in [device].
+ */
+data class ConflictFile(val file: File, val originalName: String, val number: Int, val device: String? = null)
 
 /**
  * Bisync renames conflicting copies `name.ext.conflictN`, numbering them in order of appearance: with
@@ -12,12 +16,16 @@ data class ConflictFile(val file: File, val originalName: String, val number: In
  */
 object ConflictScanner {
     private val pattern = Regex("""^(.*)\.conflict(\d+)$""")
+    private val syncthing = Regex("""^(.*)\.sync-conflict-\d{8}-\d{6}-([A-Z0-9]{7})(\.[^.]*)?$""")
 
     fun scan(root: File, limit: Int = 500): List<ConflictFile> {
         val out = ArrayList<ConflictFile>()
         root.walkTopDown().onEnter { out.size < limit }.forEach { f ->
             if (f.isFile) pattern.matchEntire(f.name)?.let {
                 out += ConflictFile(f, File(f.parentFile, it.groupValues[1]).relativeTo(root).path, it.groupValues[2].toInt())
+            } ?: syncthing.matchEntire(f.name)?.let {
+                val original = it.groupValues[1] + it.groupValues[3]
+                out += ConflictFile(f, File(f.parentFile, original).relativeTo(root).path, 0, it.groupValues[2])
             }
         }
         return out
@@ -25,6 +33,7 @@ object ConflictScanner {
 
     /** Where a copy most likely comes from, given the other copies of the same file. */
     fun origin(copy: ConflictFile, group: List<ConflictFile>): String = when {
+        copy.device != null -> "version écartée (modifiée par ${copy.device})"
         group.any { it.number == copy.number + 1 } -> "version du téléphone"
         group.any { it.number == copy.number - 1 } -> "version du cloud"
         else -> "version écartée"

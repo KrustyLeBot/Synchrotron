@@ -16,6 +16,10 @@ import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.text.font.FontWeight
+import app.synchrotron.syncthing.StFolder
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -45,21 +49,38 @@ fun EditScreen(vm: AppViewModel, onPickLocal: () -> Unit, onPickRemote: () -> Un
     val d by vm.draft.collectAsState()
     val scope = rememberCoroutineScope()
     // Syncing a phone folder with the whole Drive root would be a footgun: a sub-folder is required.
-    val valid = d.localPath.isNotBlank() && d.remotePath.isNotBlank()
+    val valid = if (d.isSyncthing) d.folderIds.isNotEmpty() else d.localPath.isNotBlank() && d.remotePath.isNotBlank()
+    val stFolders by vm.stFolders.collectAsState()
 
     Scaffold(topBar = { BackTopBar(if (d.id == 0L) "Nouvelle paire" else "Modifier la paire", onBack) }) { padding ->
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
             OutlinedTextField(d.name, { vm.draft.value = d.copy(name = it) }, label = { Text("Nom") },
                 placeholder = { Text("ex. Notes Mémento") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            Gap()
-            FolderRow(Icons.Default.Folder, "Téléphone", d.localPath.ifBlank { "Choisir un dossier" }, onPickLocal)
-            Gap(8)
-            FolderRow(Icons.Default.Cloud, vm.backendLabel, "/" + d.remotePath, onPickRemote)
+            if (d.isSyncthing) {
+                SectionTitle("Dossiers Syncthing")
+                SyncthingFolderChecklist(stFolders, d.folderIds.toSet(), vm::stDeviceName) { ids ->
+                    vm.draft.value = d.copy(syncthingFolders = ids.joinToString("\n"))
+                }
+            } else {
+                Gap()
+                FolderRow(Icons.Default.Folder, "Téléphone", d.localPath.ifBlank { "Choisir un dossier" }, onPickLocal)
+                Gap(8)
+                FolderRow(Icons.Default.Cloud, vm.backendLabel, "/" + d.remotePath, onPickRemote)
+            }
 
             SectionTitle("Mode")
-            ChoiceGroup(SyncMode.entries, d.mode, { it.label }, { it.hint }) { vm.draft.value = d.copy(mode = it) }
+            if (d.isSyncthing) {
+                ChoiceGroup(SyncMode.entries, d.mode, { it.label }, { stHint(it) }) { vm.draft.value = d.copy(mode = it) }
+                SectionTitle("En cas de conflit")
+                Text(
+                    "Le plus récent gagne : Syncthing garde l'autre version à côté, en .sync-conflict.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                ChoiceGroup(SyncMode.entries, d.mode, { it.label }, { it.hint }) { vm.draft.value = d.copy(mode = it) }
+            }
 
-            if (d.mode == SyncMode.BIDIRECTIONAL) {
+            if (d.mode == SyncMode.BIDIRECTIONAL && !d.isSyncthing) {
                 SectionTitle("En cas de conflit")
                 ChoiceGroup(ConflictPolicy.entries, d.conflictPolicy, { it.label }, { it.hint }) { vm.draft.value = d.copy(conflictPolicy = it) }
             }
@@ -76,6 +97,7 @@ fun EditScreen(vm: AppViewModel, onPickLocal: () -> Unit, onPickRemote: () -> Un
                 vm.draft.value = d.copy(watchChanges = it)
             }
 
+            if (!d.isSyncthing) {
             SectionTitle("Exclusions")
             OutlinedTextField(
                 d.exclusions, { vm.draft.value = d.copy(exclusions = it) }, modifier = Modifier.fillMaxWidth(), minLines = 3,
@@ -83,7 +105,9 @@ fun EditScreen(vm: AppViewModel, onPickLocal: () -> Unit, onPickRemote: () -> Un
                 supportingText = { Text("S'ajoutent au fichier .syncignore du dossier, s'il existe. *.tmp et *.part sont toujours exclus.") },
             )
 
-            if (d.mode == SyncMode.BIDIRECTIONAL) {
+            }
+
+            if (d.mode == SyncMode.BIDIRECTIONAL && !d.isSyncthing) {
                 SectionTitle("Garde-fou : suppressions max. ${d.maxDeletePercent} %")
                 Slider(
                     value = d.maxDeletePercent.toFloat(), onValueChange = { vm.draft.value = d.copy(maxDeletePercent = (it / 5).toInt() * 5) },
@@ -101,6 +125,41 @@ fun EditScreen(vm: AppViewModel, onPickLocal: () -> Unit, onPickRemote: () -> Un
                 onClick = { scope.launch { onSaved(vm.saveDraft()) } },
             ) { Text("Enregistrer") }
             Gap(24)
+        }
+    }
+}
+
+/** What each mode does to the Syncthing folders (it sets their type, for this phone only). */
+fun stHint(mode: SyncMode) = when (mode) {
+    SyncMode.BIDIRECTIONAL -> "Envoyer et recevoir : les changements passent dans les deux sens"
+    SyncMode.UPLOAD_ONLY -> "Envoyer seulement : le téléphone fait foi, les suppressions sont envoyées aussi"
+    SyncMode.DOWNLOAD_ONLY -> "Recevoir seulement : les changements faits sur le téléphone ne sont pas envoyés"
+}
+
+/** Multi-selection of the Syncthing config's folders: they become one pair. */
+@Composable
+fun SyncthingFolderChecklist(folders: List<StFolder>, selected: Set<String>, deviceName: (String) -> String, onChange: (List<String>) -> Unit) {
+    if (folders.isEmpty()) {
+        Text("Aucun dossier dans la configuration Syncthing.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        return
+    }
+    Column {
+        folders.forEach { f ->
+            Row(
+                Modifier.fillMaxWidth().clickable {
+                    onChange(folders.map { it.id }.filter { if (it == f.id) it !in selected else it in selected })
+                }.padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(checked = f.id in selected, onCheckedChange = null)
+                Column(Modifier.padding(start = 12.dp)) {
+                    Text(f.name, fontWeight = FontWeight.Medium)
+                    Text(
+                        f.path.removePrefix("/storage/emulated/0/") + "  ⇄  " + f.devices.joinToString { deviceName(it) }.ifEmpty { "partagé avec personne" },
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
     }
 }

@@ -11,6 +11,8 @@ Bidirectional sync between folders on your Android phone and Proton Drive, or a 
 - Proton authentication (SRP + 2FA) and end-to-end encryption are done by rclone's Proton client: files are
   encrypted on Proton's servers and in clear on the phone.
 - Synchrotron server backend: Synchrotron's own WebDAV sync engine (`rclone-bridge/davsync`), see below.
+- **Syncthing pairs** (photos ⇄ NAS): the Syncthing app's identity and config are imported, several
+  Syncthing folders form one pair, and an embedded Syncthing runs only while a sync runs. See below.
 - Other apps can ask Synchrotron to sync their folder with the tiny [`client`](client) library.
 - Updates itself from the rolling `latest` GitHub release.
 
@@ -52,6 +54,34 @@ with a `PROPFIND Depth: 0` on the root before being saved.
 cd rclone-bridge && go test ./davsync/                                  # against an in-process WebDAV server
 DAVSYNC_RCLONE=/path/to/rclone go test -run Real ./davsync/            # against the real rclone serve webdav
 ```
+
+### Syncthing pairs
+Replaces the Syncthing Android app for folders synced with a NAS that runs Syncthing. Nothing changes on the NAS.
+
+- **Import**: Settings › Syncthing › choose the `config.zip` exported by Syncthing-Fork (Settings › Import and
+  export › Export; `backups/syncthing/config.zip`, AES-encrypted when a backup password is set). `config.xml`,
+  `cert.pem`/`key.pem` (the device identity: same device ID, the NAS sees the same phone) and the `index-v2`
+  database are copied to `filesDir/syncthing` (app-private, never backed up). Stop the Syncthing app afterwards:
+  two apps with one identity confuse the NAS.
+- **One pair, several folders**: the checked folders form one pair (`kind = SYNCTHING`, folder ids in
+  `syncthingFolders`). Each stays its own Syncthing folder, shared as before with the NAS. The pair's mode sets
+  their type (two-way → `sendreceive`, upload only → `sendonly`, download only → `receiveonly`); folders in no
+  pair are paused. Conflicts: Syncthing's rule, the newer wins and the other is kept as `.sync-conflict-…`.
+- **Runs on demand** (`SyncthingRunner`): `libsyncthing.so` (Syncthing built for Android by
+  `scripts/build-syncthing.sh`, version in `syncthing.version`) is started on a random loopback port with a random
+  API key, scans the pair's folders, waits for a device (90 s, else offline: retried, no alert), then until
+  every folder is idle with nothing to pull and every connected device is at 100 %, with 5 s of quiet; then
+  it is shut down. Watching and periodic rescans of Syncthing itself are off: the schedule and
+  Synchrotron's watcher (folders + MediaStore for new photos and videos) ask for syncs.
+- **Tests**: Settings › Syncthing › *Tester la connexion* starts Syncthing with every folder paused and lists
+  the devices reached and how (LAN, Internet, relay). In a pair, *Tester la synchro* writes a hidden witness
+  file, syncs, asks Syncthing which devices have it, then deletes it and syncs again.
+
+```
+SYNCTHING_BIN=/path/to/syncthing ./gradlew :app:testDebugUnitTest   # two real Syncthing instances, import of an AES config.zip
+```
+
+New pairs default to: every 6 h, newer wins, sync as soon as a file changes, Wi-Fi and charging not required.
 
 ### Speed
 - rclone keeps each opened remote (the Proton client with its unlocked keys) for the life of the process,
@@ -129,6 +159,7 @@ Shared rules:
 
 ```
 ./scripts/build-librclone.sh      # needs Go (see go.mod), Android NDK, ANDROID_NDK_HOME
+./scripts/build-syncthing.sh      # needs Go, Android NDK, ANDROID_NDK_HOME
 ./gradlew :app:assembleRelease
 cd rclone-bridge && go test ./bridge/   # runs real bisync/rclone calls on local folders
 ```

@@ -22,6 +22,7 @@ import app.synchrotron.ui.FolderPicker
 import app.synchrotron.ui.HomeScreen
 import app.synchrotron.ui.OnboardingScreen
 import app.synchrotron.ui.SettingsScreen
+import app.synchrotron.ui.SyncthingScreen
 import app.synchrotron.ui.SynchrotronTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.compose.foundation.layout.fillMaxSize
@@ -176,6 +177,14 @@ private fun App(vm: AppViewModel, openPair: MutableStateFlow<Long?>) {
                 vm,
                 onLogin = { nav.navigate("onboarding") },
                 onLoggedOut = { nav.navigate("onboarding") { popUpTo(nav.graph.id) { inclusive = true } } },
+                onSyncthing = { nav.navigate("syncthing") },
+                onBack = { nav.popBackStack() },
+            )
+        }
+        composable("syncthing") {
+            SyncthingScreen(
+                vm,
+                onPairCreated = { id -> nav.navigate("pair/$id") { popUpTo("home") } },
                 onBack = { nav.popBackStack() },
             )
         }

@@ -17,6 +17,9 @@ enum class ConflictPolicy(val label: String, val hint: String, val rclone: Strin
     REMOTE("Le cloud gagne", "La version du téléphone est conservée en .conflict", "path2"),
 }
 
+/** What a pair syncs: a phone folder with Proton / the server, or folders of the embedded Syncthing. */
+enum class PairKind { FOLDER, SYNCTHING }
+
 enum class SyncStatus(val label: String) {
     NEVER("Jamais synchronisé"),
     RUNNING("En cours…"),
@@ -34,14 +37,14 @@ data class PairEntity(
     /** Path inside the Proton Drive or on the Synchrotron server (same tree on both), without leading slash. */
     val remotePath: String,
     val mode: SyncMode = SyncMode.BIDIRECTIONAL,
-    val conflictPolicy: ConflictPolicy = ConflictPolicy.KEEP_BOTH,
+    val conflictPolicy: ConflictPolicy = ConflictPolicy.NEWER,
     /** One rclone-style pattern per line. */
     val exclusions: String = "",
     /** 0 = manual only. WorkManager's minimum is 15. */
-    val intervalMinutes: Int = 60,
-    val wifiOnly: Boolean = true,
+    val intervalMinutes: Int = 360,
+    val wifiOnly: Boolean = false,
     val chargingOnly: Boolean = false,
-    val watchChanges: Boolean = false,
+    val watchChanges: Boolean = true,
     /** Abort a sync that would delete more than this share of the files. */
     val maxDeletePercent: Int = 50,
     /** Bisync baseline exists (the first resync was confirmed and done). */
@@ -51,7 +54,16 @@ data class PairEntity(
     val lastStatus: SyncStatus = SyncStatus.NEVER,
     val lastMessage: String = "",
     val createdAt: Long = System.currentTimeMillis(),
-)
+    @ColumnInfo(defaultValue = "FOLDER") val kind: PairKind = PairKind.FOLDER,
+    /**
+     * Syncthing pairs: ids of the Syncthing folders, one per line (the folders themselves, paths and
+     * devices, are in the imported Syncthing config). [localPath] is then the first folder's path.
+     */
+    @ColumnInfo(defaultValue = "") val syncthingFolders: String = "",
+) {
+    val isSyncthing: Boolean get() = kind == PairKind.SYNCTHING
+    val folderIds: List<String> get() = syncthingFolders.lines().map { it.trim() }.filter { it.isNotEmpty() }
+}
 
 @Entity(tableName = "history")
 data class HistoryEntity(

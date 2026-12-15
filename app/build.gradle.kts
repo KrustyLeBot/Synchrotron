@@ -9,6 +9,8 @@ plugins {
 val buildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
 val rcloneVersion = file("../rclone-bridge/go.mod").readLines()
     .first { it.contains("github.com/rclone/rclone ") }.trim().split(" ").last()
+// Syncthing embedded as libsyncthing.so (scripts/build-syncthing.sh); its version is pinned in syncthing.version.
+val syncthingVersion = file("../syncthing.version").readText().trim()
 
 android {
     namespace = "app.synchrotron"
@@ -21,6 +23,7 @@ android {
         versionCode = buildNumber
         versionName = "0.1.$buildNumber"
         buildConfigField("String", "RCLONE_VERSION", "\"$rcloneVersion\"")
+        buildConfigField("String", "SYNCTHING_VERSION", "\"$syncthingVersion\"")
         buildConfigField("String", "UPDATE_REPO", "\"KrustyLeBot/Synchrotron\"")
         // The embedded rclone is only built for 64-bit ARM phones.
         ndk { abiFilters += listOf("arm64-v8a") }
@@ -56,10 +59,12 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     packaging {
-        jniLibs.useLegacyPackaging = false
+        // Extracted on install: libsyncthing.so is a program that Android only lets apps run from there.
+        jniLibs.useLegacyPackaging = true
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
     }
     lint { abortOnError = false }
+    testOptions { unitTests.all { it.environment("SYNCTHING_BIN", System.getenv("SYNCTHING_BIN") ?: "") } }
 }
 
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
@@ -89,4 +94,9 @@ dependencies {
     implementation("androidx.room:room-ktx:2.6.1")
     ksp("androidx.room:room-compiler:2.6.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1")
+    // Reads the Syncthing app's config.zip, which may be AES-encrypted.
+    implementation("net.lingala.zip4j:zip4j:2.11.5")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20250517") // the real org.json, Android's is a stub in unit tests
 }

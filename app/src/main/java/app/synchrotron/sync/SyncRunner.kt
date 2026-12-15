@@ -17,6 +17,9 @@ import app.synchrotron.remote.Backend
 import app.synchrotron.remote.Backends
 import app.synchrotron.remote.ServerException
 import app.synchrotron.remote.ServerRemote
+import app.synchrotron.syncthing.Syncthing
+import app.synchrotron.syncthing.SyncthingException
+import app.synchrotron.syncthing.SyncthingOfflineException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlin.coroutines.coroutineContext
@@ -52,21 +55,25 @@ class SyncRunner(private val context: Context) {
         fun fail(status: SyncStatus, message: String) = Outcome(status, message, 0, "")
 
         val outcome: Outcome = when {
-            pair.mode == SyncMode.BIDIRECTIONAL && !pair.initialized && !options.resync ->
+            pair.isSyncthing && !Syncthing.imported(context) ->
+                fail(SyncStatus.ERROR, "Configuration Syncthing absente : importe-la dans les réglages")
+            pair.isSyncthing && !Environment.isExternalStorageManager() -> fail(SyncStatus.ERROR, "Accès à tous les fichiers non accordé")
+            pair.mode == SyncMode.BIDIRECTIONAL && !pair.initialized && !options.resync && !pair.isSyncthing ->
                 return false // the first sync needs the user's confirmation in the app
-            !Backends.ready(context) -> when (backend) {
+            !pair.isSyncthing && !Backends.ready(context) -> when (backend) {
                 Backend.PROTON -> fail(SyncStatus.ERROR, "Reconnecte-toi à Proton").also { Notifier.sessionExpired(context) }
                 Backend.SERVER -> fail(SyncStatus.ERROR, "Serveur Synchrotron non configuré").also { Notifier.serverProblem(context, it.message) }
             }
-            !Environment.isExternalStorageManager() && pair.localPath.startsWith("/storage") ->
+            !pair.isSyncthing && !Environment.isExternalStorageManager() && pair.localPath.startsWith("/storage") ->
                 fail(SyncStatus.ERROR, "Accès à tous les fichiers non accordé")
-            !File(pair.localPath).isDirectory -> fail(SyncStatus.ERROR, "Dossier local introuvable")
+            !pair.isSyncthing && !File(pair.localPath).isDirectory -> fail(SyncStatus.ERROR, "Dossier local introuvable")
             else -> {
                 SyncRegistry.start(pairId, coroutineContext[Job])
                 db.pairs().setStatus(pairId, SyncStatus.RUNNING, "")
                 try {
                     val progress: suspend (app.synchrotron.rclone.Progress) -> Unit = { SyncRegistry.update(pairId, it); onProgress(it) }
-                    when (backend) {
+                    if (pair.isSyncthing) executeSyncthing(pair, options, started, progress)
+                    else when (backend) {
                         Backend.PROTON -> execute(pair, options, started, progress)
                         Backend.SERVER -> executeServer(pair, options, started, progress)
                     }
@@ -77,6 +84,11 @@ class SyncRunner(private val context: Context) {
                 } catch (e: SessionExpiredException) {
                     Notifier.sessionExpired(context)
                     fail(SyncStatus.ERROR, "Session Proton expirée : reconnecte-toi")
+                } catch (e: SyncthingOfflineException) {
+                    // NAS off or phone away from it: retried later, without alerting (like an offline server).
+                    Outcome(SyncStatus.ERROR, e.message.orEmpty(), 0, e.log.takeLast(8000), retry = true)
+                } catch (e: SyncthingException) {
+                    Outcome(SyncStatus.ERROR, e.message.orEmpty(), 0, e.log.takeLast(8000))
                 } catch (e: ServerException) {
                     serverFailure(e.kind, e.message.orEmpty(), "")
                 } catch (e: RcloneException) {
@@ -147,6 +159,33 @@ class SyncRunner(private val context: Context) {
             val timings = "Durées : démarrage ${secs(waited)} · file d'attente ${secs(queued)} · synchro ${secs(lap())}"
             outcome(pair, result, timings)
         }
+    }
+
+    private suspend fun executeSyncthing(
+        pair: PairEntity, options: SyncOptions, started: Long,
+        onProgress: suspend (app.synchrotron.rclone.Progress) -> Unit,
+    ): Outcome {
+        val waited = started - options.requestedAt
+        val t0 = SystemClock.elapsedRealtime()
+        val r = Syncthing.sync(context, pair) { p ->
+            onProgress(app.synchrotron.rclone.Progress(p.doneBytes, p.totalBytes, 0, p.item))
+        }
+        val folders = Syncthing.folders(context).filter { it.id in pair.folderIds }
+        val conflicts = folders.sumOf { ConflictScanner.scan(File(it.path)).size }
+        val changes = r.received + r.sent
+        val message = buildString {
+            append(if (changes == 0) "Rien à synchroniser" else "${r.sent} envoyé${if (r.sent > 1) "s" else ""} · ${r.received} reçu${if (r.received > 1) "s" else ""}")
+            if (conflicts > 0) append(" · $conflicts conflit${if (conflicts > 1) "s" else ""}")
+            if (r.problems.isNotEmpty()) append(" · ${r.problems.first()}")
+        }
+        val status = when {
+            r.problems.isNotEmpty() -> SyncStatus.ERROR
+            conflicts > 0 -> SyncStatus.CONFLICTS
+            else -> SyncStatus.OK
+        }
+        val log = "Durées : démarrage ${secs(waited)} · Syncthing ${secs(SystemClock.elapsedRealtime() - t0)}\n" +
+            r.problems.joinToString("\n") { "Problème : $it" } + "\n" + r.log.takeLast(8000)
+        return Outcome(status, message.take(300), changes, log)
     }
 
     private fun serverFailure(kind: String, message: String, log: String) = Outcome(

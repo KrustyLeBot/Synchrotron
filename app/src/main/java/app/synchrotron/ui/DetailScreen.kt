@@ -71,7 +71,10 @@ fun DetailScreen(vm: AppViewModel, pairId: Long, onEdit: (PairEntity) -> Unit, o
     val scope = rememberCoroutineScope()
     val p = pair
 
-    var conflicts by remember { mutableStateOf<List<ConflictFile>>(emptyList()) }
+    // (folder the conflict is in, conflict copy): a Syncthing pair has several folders.
+    var conflicts by remember { mutableStateOf<List<Pair<File, ConflictFile>>>(emptyList()) }
+    var testing by remember { mutableStateOf(false) }
+    var testResult by remember { mutableStateOf<Result<String>?>(null) }
     var conflictTick by remember { mutableIntStateOf(0) }
     var preview by remember { mutableStateOf<Preview?>(null) }
     var previewError by remember { mutableStateOf<String?>(null) }
@@ -81,7 +84,10 @@ fun DetailScreen(vm: AppViewModel, pairId: Long, onEdit: (PairEntity) -> Unit, o
     var logOf by remember { mutableStateOf<HistoryEntity?>(null) }
 
     LaunchedEffect(p?.lastSyncAt, conflictTick) {
-        if (p != null) conflicts = withContext(Dispatchers.IO) { ConflictScanner.scan(File(p.localPath)) }
+        if (p != null) conflicts = withContext(Dispatchers.IO) {
+            val roots = if (p.isSyncthing) vm.stFolders.value.filter { it.id in p.folderIds }.map { File(it.path) } else listOf(File(p.localPath))
+            roots.flatMap { root -> ConflictScanner.scan(root).map { root to it } }
+        }
     }
 
     Scaffold(topBar = {
@@ -95,7 +101,7 @@ fun DetailScreen(vm: AppViewModel, pairId: Long, onEdit: (PairEntity) -> Unit, o
         if (p == null) return@Scaffold
         val running = progress[p.id]
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
-            Text("${p.localPath}\n⇄ /${p.remotePath}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(if (p.isSyncthing) vm.describe(p) else "${p.localPath}\n⇄ /${p.remotePath}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Gap(8)
             StatusBadge(if (running != null) SyncStatus.RUNNING else p.lastStatus)
             if (p.lastMessage.isNotBlank() && running == null) Text(p.lastMessage, style = MaterialTheme.typography.bodyMedium)
@@ -113,7 +119,7 @@ fun DetailScreen(vm: AppViewModel, pairId: Long, onEdit: (PairEntity) -> Unit, o
                     style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 6.dp),
                 )
                 OutlinedButton(onClick = { vm.cancelSync(p.id) }, modifier = Modifier.fillMaxWidth()) { Text("Annuler") }
-            } else if (p.mode == SyncMode.BIDIRECTIONAL && !p.initialized) {
+            } else if (p.mode == SyncMode.BIDIRECTIONAL && !p.initialized && !p.isSyncthing) {
                 FirstSyncCard(
                     preview = preview, loading = previewLoading, error = previewError,
                     onAnalyze = {
@@ -129,7 +135,33 @@ fun DetailScreen(vm: AppViewModel, pairId: Long, onEdit: (PairEntity) -> Unit, o
                 Button(onClick = { vm.syncNow(p.id) }, modifier = Modifier.fillMaxWidth()) { Text("Synchroniser maintenant") }
             }
 
-            if (p.lastStatus == SyncStatus.ERROR && running == null && p.mode == SyncMode.BIDIRECTIONAL && p.initialized) {
+            if (p.isSyncthing && running == null) {
+                OutlinedButton(
+                    enabled = !testing, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    onClick = {
+                        testing = true
+                        testResult = null
+                        scope.launch {
+                            testResult = vm.syncthingRoundTrip(p)
+                            testing = false
+                        }
+                    },
+                ) { Text("Tester la synchro") }
+                Text(
+                    "Envoie un petit fichier témoin caché, vérifie que le NAS l'a bien reçu, puis le supprime des deux côtés.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (testing && running == null) CircularProgressIndicator(Modifier.padding(top = 8.dp))
+            testResult?.let { r ->
+                Text(
+                    r.fold({ "✓ $it" }, { "✗ ${it.message ?: "Échec du test"}" }),
+                    style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp),
+                    color = if (r.isSuccess) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                )
+            }
+
+            if (p.lastStatus == SyncStatus.ERROR && running == null && p.mode == SyncMode.BIDIRECTIONAL && p.initialized && !p.isSyncthing) {
                 OutlinedButton(onClick = { vm.syncNow(p.id, resync = true) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
                     Text("Reconstruire la base de synchro")
                 }
@@ -170,9 +202,11 @@ fun DetailScreen(vm: AppViewModel, pairId: Long, onEdit: (PairEntity) -> Unit, o
             }
 
             if (conflicts.isNotEmpty()) {
-                SectionTitle("Conflits (${conflicts.groupBy { it.originalName }.size})")
-                conflicts.groupBy { it.originalName }.forEach { (name, group) ->
-                    ConflictCard(name, group, File(p.localPath), context, onResolved = {
+                val groups = conflicts.groupBy({ it.first to it.second.originalName }, { it.second })
+                SectionTitle("Conflits (${groups.size})")
+                groups.forEach { (key, group) ->
+                    val (root, name) = key
+                    ConflictCard(name, group, root, context, onResolved = {
                         conflictTick++
                         vm.syncNow(p.id)
                     })
@@ -201,7 +235,8 @@ fun DetailScreen(vm: AppViewModel, pairId: Long, onEdit: (PairEntity) -> Unit, o
     if (confirmDelete && p != null) {
         app.synchrotron.suite.ConfirmDialog(
             "Supprimer la paire ?",
-            "Les fichiers restent intacts sur le téléphone et dans le cloud ; seule la synchronisation s'arrête.",
+            if (p.isSyncthing) "Les fichiers restent intacts sur le téléphone et sur le NAS ; ces dossiers Syncthing ne se synchronisent plus."
+            else "Les fichiers restent intacts sur le téléphone et dans le cloud ; seule la synchronisation s'arrête.",
             "Supprimer", onConfirm = { vm.deletePair(p.id); onBack() }, onDismiss = { confirmDelete = false }, destructive = true,
         )
     }

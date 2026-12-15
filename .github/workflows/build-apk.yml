@@ -46,6 +46,17 @@ jobs:
         if: steps.aar-cache.outputs.cache-hit != 'true'
         run: ./scripts/build-librclone.sh
 
+      - name: Cache libsyncthing.so
+        id: syncthing-cache
+        uses: actions/cache@v4
+        with:
+          path: app/src/main/jniLibs/arm64-v8a/libsyncthing.so
+          key: syncthing-${{ hashFiles('syncthing.version', 'scripts/build-syncthing.sh') }}
+
+      - name: Build Syncthing for Android
+        if: steps.syncthing-cache.outputs.cache-hit != 'true'
+        run: ./scripts/build-syncthing.sh
+
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Decode signing key
@@ -90,5 +101,5 @@ jobs:
           gh release create latest synchrotron.apk \
             --target "$GITHUB_SHA" \
             --title "Synchrotron build ${{ github.run_number }}" \
-            --notes "Automatic build ${{ github.run_number }} of ${GITHUB_SHA::7}. rclone $(grep -o 'rclone/rclone v[0-9.]*' rclone-bridge/go.mod | cut -d' ' -f2)." \
+            --notes "Automatic build ${{ github.run_number }} of ${GITHUB_SHA::7}. rclone $(grep -o 'rclone/rclone v[0-9.]*' rclone-bridge/go.mod | cut -d' ' -f2), Syncthing $(cat syncthing.version)." \
             --latest

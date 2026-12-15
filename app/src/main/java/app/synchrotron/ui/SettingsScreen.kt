@@ -47,7 +47,7 @@ import app.synchrotron.security.Prefs
 import kotlinx.coroutines.launch
 
 @Composable
-fun SettingsScreen(vm: AppViewModel, onLogin: () -> Unit, onLoggedOut: () -> Unit, onBack: () -> Unit) {
+fun SettingsScreen(vm: AppViewModel, onLogin: () -> Unit, onLoggedOut: () -> Unit, onSyncthing: () -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val email by vm.email.collectAsState()
@@ -86,6 +86,18 @@ fun SettingsScreen(vm: AppViewModel, onLogin: () -> Unit, onLoggedOut: () -> Uni
             } else {
                 SectionTitle("Serveur Synchrotron")
                 SettingsCard { ServerForm(vm) {} }
+            }
+
+            SectionTitle("Syncthing")
+            SettingsCard {
+                val stImported by vm.stImported.collectAsState()
+                Text(if (stImported) "Configuration importée" else "Synchro avec ton NAS par Syncthing", fontWeight = FontWeight.SemiBold)
+                Text(
+                    if (stImported) "Identité ${vm.stDeviceId()?.take(7).orEmpty()}… · test de connexion, paires Syncthing."
+                    else "Reprend la configuration de l'app Syncthing (clés, appareils, dossiers) pour synchroniser tes photos avec le NAS, indépendamment de Proton ou du serveur.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedButton(onClick = onSyncthing) { Text(if (stImported) "Gérer" else "Importer") }
             }
 
             SectionTitle("Notifications")
@@ -173,7 +185,7 @@ fun SettingsScreen(vm: AppViewModel, onLogin: () -> Unit, onLoggedOut: () -> Uni
 
             SectionTitle("Diagnostic")
             SettingsCard {
-                Text("rclone ${BuildConfig.RCLONE_VERSION} embarqué", fontWeight = FontWeight.SemiBold)
+                Text("rclone ${BuildConfig.RCLONE_VERSION} et Syncthing ${BuildConfig.SYNCTHING_VERSION} embarqués", fontWeight = FontWeight.SemiBold)
                 OutlinedButton(onClick = {
                     scope.launch {
                         val file = vm.exportLogs()

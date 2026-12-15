@@ -111,7 +111,7 @@ fun HomeScreen(
             if (pairs.isEmpty()) item { EmptyState() }
             items(pairs, key = { it.id }) { pair ->
                 PairCard(
-                    pair = pair, progress = progress[pair.id],
+                    pair = pair, route = vm.describe(pair), progress = progress[pair.id],
                     onClick = { onOpenPair(pair.id) },
                     onSync = { if (progress.containsKey(pair.id)) vm.cancelSync(pair.id) else if (pair.initialized || pair.mode != app.synchrotron.data.SyncMode.BIDIRECTIONAL) vm.syncNow(pair.id) else onOpenPair(pair.id) },
                 )
@@ -180,7 +180,7 @@ private fun EmptyState() {
 }
 
 @Composable
-private fun PairCard(pair: PairEntity, progress: Progress?, onClick: () -> Unit, onSync: () -> Unit) {
+private fun PairCard(pair: PairEntity, route: String, progress: Progress?, onClick: () -> Unit, onSync: () -> Unit) {
     val running = progress != null
     Card(
         onClick = onClick,
@@ -193,7 +193,7 @@ private fun PairCard(pair: PairEntity, progress: Progress?, onClick: () -> Unit,
                 Column(Modifier.weight(1f)) {
                     Text(pair.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        "${pair.localPath.removePrefix("/storage/emulated/0/")}  ⇄  /${pair.remotePath}",
+                        route,
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
