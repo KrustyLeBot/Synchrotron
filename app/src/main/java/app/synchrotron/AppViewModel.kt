@@ -7,6 +7,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.synchrotron.data.AppDb
 import app.synchrotron.data.PairEntity
+import app.synchrotron.data.PairKind
+import app.synchrotron.syncthing.StFolder
+import app.synchrotron.syncthing.Syncthing
+import app.synchrotron.syncthing.SyncthingImport
 import app.synchrotron.rclone.RcloneEngine
 import app.synchrotron.rclone.RcloneException
 import app.synchrotron.rclone.RemoteEntry
@@ -65,6 +69,104 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _email.value = engine.username
         _backend.value = Backends.current(ctx)
         _ready.value = Backends.ready(ctx)
+    }
+
+    // --- Syncthing ---
+
+    private val _stFolders = MutableStateFlow(Syncthing.folders(app))
+    /** Folders of the imported Syncthing config (empty when none). */
+    val stFolders: StateFlow<List<StFolder>> = _stFolders
+    private val _stImported = MutableStateFlow(Syncthing.imported(app))
+    val stImported: StateFlow<Boolean> = _stImported
+    val stAvailable: Boolean get() = Syncthing.available(getApplication())
+
+    fun refreshSyncthing() {
+        val ctx: Context = getApplication()
+        _stImported.value = Syncthing.imported(ctx)
+        _stFolders.value = Syncthing.folders(ctx)
+    }
+
+    fun stDeviceId(): String? = Syncthing.deviceId(getApplication())
+    fun stDeviceName(id: String): String = Syncthing.deviceName(getApplication(), id)
+
+    /** "Camera, Screenshots  ⇄  NAS": what a Syncthing pair syncs, for the lists. */
+    fun describeSyncthing(pair: PairEntity): String {
+        val folders = _stFolders.value.filter { it.id in pair.folderIds }
+        if (folders.isEmpty()) return "Dossiers Syncthing introuvables"
+        val devices = folders.flatMap { it.devices }.distinct().joinToString { stDeviceName(it) }
+        return "${folders.joinToString { it.name }}  ⇄  ${devices.ifEmpty { "aucun appareil" }}"
+    }
+
+    /** One line for the lists: phone folder ⇄ remote folder, or the Syncthing folders ⇄ devices. */
+    fun describe(pair: PairEntity): String =
+        if (pair.isSyncthing) describeSyncthing(pair)
+        else "${pair.localPath.removePrefix("/storage/emulated/0/")}  ⇄  /${pair.remotePath}"
+
+    suspend fun readSyncthingExport(uri: android.net.Uri, password: String?): Result<SyncthingImport> =
+        runCatching { Syncthing.readExport(getApplication(), uri, password) }
+
+    /**
+     * Installs the imported identity and config, then creates one pair for [folderIds] (Syncthing
+     * keeps one folder per id; the pair groups them). Pairs already made from an earlier import stay.
+     */
+    suspend fun installSyncthing(import: SyncthingImport, folderIds: List<String>, name: String): Long? {
+        Syncthing.install(getApplication(), import)
+        refreshSyncthing()
+        return if (folderIds.isEmpty()) null else createSyncthingPair(folderIds, name)
+    }
+
+    suspend fun createSyncthingPair(folderIds: List<String>, name: String): Long {
+        val ctx: Context = getApplication()
+        val folders = _stFolders.value.filter { it.id in folderIds }
+        val pair = PairEntity(
+            name = name.ifBlank { "Syncthing" },
+            localPath = folders.firstOrNull()?.path.orEmpty(),
+            remotePath = "Syncthing",
+            kind = PairKind.SYNCTHING,
+            syncthingFolders = folders.joinToString("\n") { it.id },
+            mode = Syncthing.modeOf(folders),
+            // Syncthing merges by content and keeps its own index: no first sync to confirm.
+            initialized = true,
+        )
+        val id = db.pairs().insert(pair)
+        Scheduler.schedule(ctx, pair.copy(id = id))
+        WatchService.refresh(ctx)
+        return id
+    }
+
+    suspend fun forgetSyncthing() {
+        Syncthing.forget(getApplication())
+        refreshSyncthing()
+    }
+
+    /** One line per reachable device, or the reason none was reached. */
+    suspend fun testSyncthingConnection(): Result<List<String>> = runCatching {
+        val up = Syncthing.testConnection(getApplication())
+        val ctx: Context = getApplication()
+        if (up.isEmpty()) error("Aucun appareil joignable en 90 s. Le NAS est-il allumé, et Syncthing y tourne-t-il ?")
+        up.map { c ->
+            val how = when {
+                c.type.startsWith("relay") -> "par un relais"
+                c.isLocal -> "en direct sur le réseau local"
+                else -> "en direct par Internet"
+            }
+            "${Syncthing.deviceName(ctx, c.deviceId)} : connecté $how (${c.address})" + if (c.clientVersion.isNotBlank()) " · ${c.clientVersion}" else ""
+        }
+    }
+
+    /** Sends a witness file through [pair] and says which devices got it. */
+    suspend fun syncthingRoundTrip(pair: PairEntity): Result<String> = runCatching {
+        val ctx: Context = getApplication()
+        SyncRegistry.start(pair.id, null)
+        try {
+            val r = Syncthing.roundTrip(ctx, pair) { p ->
+                SyncRegistry.update(pair.id, app.synchrotron.rclone.Progress(p.doneBytes, p.totalBytes, 0, p.item.ifEmpty { "Test de synchro…" }))
+            }
+            if (r.receivedBy.isEmpty()) error("Le fichier témoin n'a été reçu par aucun appareil (${r.seconds} s). Regarde le journal de la paire.")
+            "Fichier témoin envoyé dans « ${r.folder.name} » et reçu par ${r.receivedBy.joinToString { Syncthing.deviceName(ctx, it) }} en ${r.seconds} s, puis supprimé des deux côtés."
+        } finally {
+            SyncRegistry.finish(pair.id)
+        }
     }
 
     fun serverConfig(): ServerConfig = Backends.server(getApplication()) ?: ServerConfig()
@@ -145,7 +247,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun saveDraft(): Long {
         val d = draft.value.let { it.copy(name = it.name.ifBlank { File(it.localPath).name }) }
         val ctx: Context = getApplication()
-        val id = if (d.id == 0L) db.pairs().insert(d) else {
+        val id = if (d.isSyncthing) {
+            // Folders chosen among the Syncthing config's; the first one's path stands for the pair.
+            val first = _stFolders.value.firstOrNull { it.id in d.folderIds }
+            val pair = d.copy(localPath = first?.path ?: d.localPath)
+            if (d.id == 0L) db.pairs().insert(pair) else { db.pairs().update(pair); d.id }
+        } else if (d.id == 0L) db.pairs().insert(d) else {
             // New folders mean a new bisync baseline: the first sync has to be confirmed again.
             val old = db.pairs().get(d.id)
             val moved = old != null && (old.localPath != d.localPath || old.remotePath != d.remotePath)
