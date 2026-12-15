@@ -100,6 +100,15 @@ class SyncthingImportTest {
     }
 
     @Test
+    fun deviceIdParsing() {
+        val id = "KEKUEYJ-LY4VIW3-LD6ZPJC-3Z66RWX-IGMCSA7-WNCNYXY-NCLPKTQ-ZGLJCAJ"
+        assertEquals(id, DeviceId.parse(id))
+        assertEquals(id, DeviceId.parse(" " + id.lowercase().replace("-", "") + "\n"))
+        assertEquals(null, DeviceId.parse(id.replace("KEKUEYJ", "KEKUEYK"))) // check character no longer matches
+        assertEquals(null, DeviceId.parse("hello"))
+    }
+
+    @Test
     fun plainExport() {
         assumeTrue("SYNCTHING_BIN not set", bin?.canExecute() == true)
         val dir = Files.createTempDirectory("st-import").toFile()
