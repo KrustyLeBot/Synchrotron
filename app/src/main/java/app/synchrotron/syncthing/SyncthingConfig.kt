@@ -93,6 +93,26 @@ class SyncthingConfig private constructor(private val doc: Document) {
         setChild(options, "startBrowser", "false")
     }
 
+    /**
+     * Adds a folder shared with [devices] (and this device). The other devices see it as a new folder
+     * offered by this phone, to accept once (unless they auto-accept folders from it).
+     */
+    fun addFolder(id: String, label: String, path: String, type: String, myId: String, devices: List<String>) {
+        val f = doc.createElement("folder")
+        f.setAttribute("id", id)
+        f.setAttribute("label", label)
+        f.setAttribute("path", path)
+        f.setAttribute("type", type)
+        f.setAttribute("rescanIntervalS", "3600")
+        f.setAttribute("fsWatcherEnabled", "false")
+        (listOf(myId) + devices).distinct().forEach { d ->
+            f.appendChild(doc.createElement("device").also { it.setAttribute("id", d) })
+        }
+        setChild(f, "paused", "false")
+        val firstDevice = children(root, "device").firstOrNull()
+        if (firstDevice != null) root.insertBefore(f, firstDevice) else root.appendChild(f)
+    }
+
     fun write(file: File) {
         val tmp = File(file.parentFile, ".${file.name}.synctmp-${java.util.UUID.randomUUID()}")
         try {

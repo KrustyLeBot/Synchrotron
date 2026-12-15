@@ -73,6 +73,8 @@ Replaces the Syncthing Android app for folders synced with a NAS that runs Synct
   every folder is idle with nothing to pull and every connected device is at 100 %, with 5 s of quiet; then
   it is shut down. Watching and periodic rescans of Syncthing itself are off: the schedule and
   Synchrotron's watcher (folders + MediaStore for new photos and videos) ask for syncs.
+- **New folder**: in a Syncthing pair, *Ajouter un dossier du téléphone* creates a Syncthing folder (random id,
+  `.stfolder` marker) shared with the devices of the pair; the NAS accepts it once.
 - **Tests**: Settings › Syncthing › *Tester la connexion* starts Syncthing with every folder paused and lists
   the devices reached and how (LAN, Internet, relay). In a pair, *Tester la synchro* writes a hidden witness
   file, syncs, asks Syncthing which devices have it, then deletes it and syncs again.

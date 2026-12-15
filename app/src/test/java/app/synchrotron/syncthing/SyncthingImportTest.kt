@@ -84,6 +84,16 @@ class SyncthingImportTest {
             val xml = cfgFile.readText()
             assertTrue(xml.contains("<urAccepted>-1</urAccepted>") && xml.contains("<autoUpgradeIntervalH>0</autoUpgradeIntervalH>"))
             assertTrue("API key kept", xml.contains("<apikey>secret</apikey>"))
+
+            // A new phone folder, shared with the NAS.
+            val nas = imp.devices.single().id
+            val cfg2 = SyncthingConfig.read(cfgFile)
+            cfg2.addFolder("abcde-fghij", "Movies", "/storage/emulated/0/Movies", "sendreceive", me, listOf(nas))
+            cfg2.write(cfgFile)
+            val added = SyncthingConfig.read(cfgFile).folders(me, "/x").last()
+            assertEquals("abcde-fghij", added.id)
+            assertEquals(listOf(nas), added.devices)
+            assertEquals(false, added.paused)
         } finally {
             dir.deleteRecursively()
         }

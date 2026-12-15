@@ -45,7 +45,10 @@ private val intervals = listOf(0 to "Manuel", 15 to "15 min", 30 to "30 min", 60
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun EditScreen(vm: AppViewModel, onPickLocal: () -> Unit, onPickRemote: () -> Unit, onSaved: (Long) -> Unit, onBack: () -> Unit) {
+fun EditScreen(
+    vm: AppViewModel, onPickLocal: () -> Unit, onPickRemote: () -> Unit, onSaved: (Long) -> Unit, onBack: () -> Unit,
+    onAddSyncthingFolder: () -> Unit = {},
+) {
     val d by vm.draft.collectAsState()
     val scope = rememberCoroutineScope()
     // Syncing a phone folder with the whole Drive root would be a footgun: a sub-folder is required.
@@ -61,6 +64,11 @@ fun EditScreen(vm: AppViewModel, onPickLocal: () -> Unit, onPickRemote: () -> Un
                 SyncthingFolderChecklist(stFolders, d.folderIds.toSet(), vm::stDeviceName) { ids ->
                     vm.draft.value = d.copy(syncthingFolders = ids.joinToString("\n"))
                 }
+                androidx.compose.material3.OutlinedButton(onClick = onAddSyncthingFolder) { Text("Ajouter un dossier du téléphone") }
+                Text(
+                    "Crée un nouveau dossier Syncthing partagé avec ton NAS. Accepte-le une fois dans Syncthing sur le NAS.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             } else {
                 Gap()
                 FolderRow(Icons.Default.Folder, "Téléphone", d.localPath.ifBlank { "Choisir un dossier" }, onPickLocal)
