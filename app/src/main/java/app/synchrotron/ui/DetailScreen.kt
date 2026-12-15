@@ -135,6 +135,11 @@ fun DetailScreen(vm: AppViewModel, pairId: Long, onEdit: (PairEntity) -> Unit, o
                 Button(onClick = { vm.syncNow(p.id) }, modifier = Modifier.fillMaxWidth()) { Text("Synchroniser maintenant") }
             }
 
+            if (p.isSyncthing && p.lastStatus == SyncStatus.ERROR && p.lastMessage.startsWith("Pas encore accepté") && running == null) {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer), modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                    NasAcceptSteps(vm, listOf(p.lastMessage.substringAfter(": ").substringBefore(". Ouvre")), Modifier.padding(16.dp))
+                }
+            }
             if (p.isSyncthing && running == null) {
                 OutlinedButton(
                     enabled = !testing, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
