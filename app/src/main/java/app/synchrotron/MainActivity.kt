@@ -25,6 +25,7 @@ import app.synchrotron.ui.SettingsScreen
 import app.synchrotron.ui.SyncthingScreen
 import app.synchrotron.ui.SynchrotronTheme
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.fillMaxSize
 import app.synchrotron.security.BiometricLock
 import app.synchrotron.security.Prefs
@@ -132,6 +133,7 @@ private fun App(vm: AppViewModel, openPair: MutableStateFlow<Long?>) {
                 vm,
                 onPickLocal = { nav.navigate("pick-local") },
                 onPickRemote = { nav.navigate("pick-remote") },
+                onAddSyncthingFolder = { nav.navigate("pick-syncthing") },
                 onSaved = { id ->
                     val cameFromHome = nav.previousBackStackEntry?.destination?.route == "home"
                     nav.popBackStack()
@@ -154,6 +156,23 @@ private fun App(vm: AppViewModel, openPair: MutableStateFlow<Long?>) {
                         remotePath = draft.remotePath.ifBlank { vm.defaultRemote(java.io.File(path).name) },
                     )
                     nav.popBackStack()
+                },
+                onBack = { nav.popBackStack() },
+            )
+        }
+        composable("pick-syncthing") {
+            val scope = androidx.compose.runtime.rememberCoroutineScope()
+            val context = androidx.compose.ui.platform.LocalContext.current
+            FolderPicker(
+                title = "Nouveau dossier Syncthing", root = vm.storageRoot, initial = vm.storageRoot, rootLabel = "Stockage interne",
+                list = { path -> Result.success(vm.localDirs(path).map { FolderItem(it.name, it.absolutePath) }) },
+                create = { path -> runCatching { check(java.io.File(path).mkdirs()) { "Impossible de créer le dossier" } } },
+                onPick = { path ->
+                    scope.launch {
+                        vm.addSyncthingFolder(path)
+                            .onSuccess { nav.popBackStack() }
+                            .onFailure { android.widget.Toast.makeText(context, it.message ?: "Impossible d'ajouter le dossier", android.widget.Toast.LENGTH_LONG).show() }
+                    }
                 },
                 onBack = { nav.popBackStack() },
             )

@@ -134,6 +134,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return id
     }
 
+    /**
+     * Adds a phone folder to the Syncthing pair being edited: a new Syncthing folder, shared with the
+     * devices of the pair's other folders (the NAS accepts it once).
+     */
+    suspend fun addSyncthingFolder(path: String): Result<StFolder> = runCatching {
+        val d = draft.value
+        val devices = _stFolders.value.filter { it.id in d.folderIds }.flatMap { it.devices }.distinct()
+            .ifEmpty { _stFolders.value.flatMap { it.devices }.distinct() }
+        check(devices.isNotEmpty()) { "Aucun appareil avec qui partager le dossier" }
+        val f = Syncthing.addFolder(getApplication(), path, devices, d.mode)
+        refreshSyncthing()
+        draft.value = draft.value.let { it.copy(syncthingFolders = (it.folderIds + f.id).distinct().joinToString("\n")) }
+        f
+    }
+
     suspend fun forgetSyncthing() {
         Syncthing.forget(getApplication())
         refreshSyncthing()

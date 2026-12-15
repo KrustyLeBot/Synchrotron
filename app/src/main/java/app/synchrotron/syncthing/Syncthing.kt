@@ -102,6 +102,27 @@ object Syncthing {
         }
     }
 
+    /**
+     * Makes [path] a new Syncthing folder shared with [devices] and returns it. Syncthing's own rules:
+     * a random id (xxxxx-xxxxx), the `.stfolder` marker in the folder.
+     */
+    suspend fun addFolder(c: Context, path: String, devices: List<String>, mode: SyncMode): StFolder = lock.withLock {
+        withContext(Dispatchers.IO) {
+            val cfg = SyncthingConfig.read(config(c))
+            val me = deviceId(c) ?: error("Configuration Syncthing non importée")
+            val existing = cfg.folders(me, storageRoot)
+            existing.firstOrNull { it.path == path.trimEnd('/') }?.let { return@withContext it }
+            val alphabet = "abcdefghijklmnopqrstuvwxyz234567"
+            val rnd = java.security.SecureRandom()
+            fun part() = (1..5).map { alphabet[rnd.nextInt(alphabet.length)] }.joinToString("")
+            val id = "${part()}-${part()}"
+            File(path, ".stfolder").mkdirs()
+            cfg.addFolder(id, File(path).name, path.trimEnd('/'), typeOf(mode), me, devices)
+            cfg.write(config(c))
+            SyncthingConfig.read(config(c)).folders(me, storageRoot).first { it.id == id }
+        }
+    }
+
     /** Forgets the imported identity (the Syncthing pairs stop working until a new import). */
     suspend fun forget(c: Context) = lock.withLock { withContext(Dispatchers.IO) { home(c).deleteRecursively() } }
 
