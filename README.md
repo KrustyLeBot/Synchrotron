@@ -27,7 +27,7 @@ Bidirectional sync between folders on your Android phone and Proton Drive, or a 
 | CI: build `librclone.aar`, test, sign, publish `latest` | `.github/workflows/build-apk.yml` |
 
 ### Synchrotron server backend
-The server is `rclone serve webdav --etag-hash MD5` on the NAS (default address `https://server.example/`),
+The server is `rclone serve webdav --etag-hash MD5` on the NAS,
 behind a Cloudflare Access service token; Windows PCs also write its files directly over SMB. Same folder tree
 as on Proton (`Apps/<App>/…`). Settings: address, user, password, Cloudflare Client ID / Secret and an optional
 LAN address (`http://IP:8090`, used whenever it answers), encrypted with the Keystore (`server.bin`), tested

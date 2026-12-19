@@ -14,7 +14,7 @@ enum class Backend(val label: String, val short: String) {
 
 /** The self-hosted WebDAV server (NAS behind Cloudflare Access). Stored encrypted, never logged. */
 data class ServerConfig(
-    val url: String = "https://server.example/",
+    val url: String = "",
     val user: String = "",
     val password: String = "",
     val cfId: String = "",
